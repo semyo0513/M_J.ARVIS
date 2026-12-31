@@ -38,7 +38,7 @@ function loop(t) {
   const dt = last ? t - last : gap; last = t;
   if (S.cfg.perf === 'auto' && !autoEco && state !== 'idle' && !born) { slow = dt > gap * 2.2 ? slow + 1 : Math.max(0, slow - 0.2); if (slow > 25) { autoEco = true; applyPerf(); return; } }
   phase += Math.min(dt, 120) / 1000; for (let i = 0; i < 3; i++) col[i] += (TONE[state][i] - col[i]) * 0.16;
-  const want = state === 'listening' ? (meter ? meter() : 0.12 + 0.08 * Math.sin(phase * 3)) : state === 'speaking' ? Math.max(kickLv, 0.22 + 0.1 * Math.sin(phase * 9)) : state === 'thinking' ? 0.16 + 0.1 * Math.sin(phase * 4) : 0;
+  const want = state === 'listening' ? (meter?.() ?? 0.12 + 0.08 * Math.sin(phase * 3)) : state === 'speaking' ? Math.max(kickLv, 0.22 + 0.1 * Math.sin(phase * 9)) : state === 'thinking' ? 0.16 + 0.1 * Math.sin(phase * 4) : 0;
   level += (want - level) * 0.35; kickLv *= 0.86; draw();
 }
 

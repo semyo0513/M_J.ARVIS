@@ -2,7 +2,7 @@
 import { S, CONFIG, init, save, load, useBackend, newState, uid } from './state.js';
 import { Desk } from './desk.js';
 import { ask, warm, pickBrain, claudeCode, listModels } from './ai.js';
-import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, micLevel } from './voice.js';
+import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen } from './voice.js';
 import { initHud, setHud, applyPerf, setMeter, setGauge, getLevel, intro, isEco } from './hud.js';
 import { tryLocal, uiTools, openTool, systemPrompt, weatherData, briefing, hhmm } from './skills.js';
 
@@ -22,9 +22,7 @@ let job = null, codeJob = null, tab = 'talk', image = '', listenMode = 'off';
 function setState(s) {
   document.body.dataset.state = s; setHud(s); $('status').textContent = s === 'idle' && listenMode === 'wake' ? '"자비스"라고 불러 주세요' : LABEL[s];
   $('mic').setAttribute('aria-pressed', String(s === 'listening')); tellOverlay();
-  const hear = s === 'listening' && !isEco(); if (hear !== hearing) { hearing = hear; micLevel(hear).then(f => setMeter(hearing ? f : null)).catch(() => setMeter(null)); }
 }
-let hearing = false;
 // 다른 프로그램 위의 작은 자비스에 지금 상태와 말을 보낸다
 let ovT = 0, ovLast = '';
 function tellOverlay() {
@@ -98,8 +96,15 @@ let spoken = false;     // 말로 시작한 대화인지
 const listener = new Listener({
   mode: m => { listenMode = m; refresh(); if (m === 'command') caption('말씀하세요.'); },
   woke: () => { sound('yes_sir'); listenMode = 'command'; refresh(); }, interim: t => caption(t || '말씀하세요.'),
-  final: t => { rest(); spoken = true; submit(t, true); }, empty: () => { rest(); caption('들은 말이 없습니다. 다시 눌러 말씀하세요.'); }, error: t => { listenMode = 'off'; refresh(); toast(t, true); }
+  final: t => { rest(); spoken = true; submit(t, true); }, empty: (why, mic) => {
+    rest(); const chrome = !/Edg\//.test(navigator.userAgent);
+    const m = why === 'quiet' ? `마이크에서 소리가 들어오지 않습니다(${mic || '기본 마이크'}). 마이크 전원과 윈도우 설정의 입력 장치를 확인하세요.`
+      : why === 'browser' ? `목소리는 들리지만 ${chrome ? '브라우저가' : '엣지가'} 글자로 바꾸지 못했습니다. ${chrome ? '다시 말씀해 주세요.' : DESKTOP ? '크롬을 설치한 뒤 자비스를 다시 켜 주세요.' : '크롬에서 열어 주세요.'}`
+      : '들은 말이 없습니다. 다시 눌러 말씀하세요.';
+    caption(m); if (why) add($('log'), 'err', m);
+  }, error: t => { listenMode = 'off'; refresh(); toast(t, true); }
 });
+setMeter(() => listener.level());
 const rest = () => S.cfg.wake ? listener.wake() : listener.off();
 function talk() { if (listenMode === 'command') { listener.finish(); return; } stopAll(false); sound('standby', 0.35); listener.command(); warm(desk, systemPrompt(desk, false)); }
 function stopAll(note = true) {

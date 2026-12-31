@@ -56,6 +56,16 @@ export class Speaker {
   stop() { this.queue = []; this.buf = ''; this.live = null; clearTimeout(this.guard); synth?.cancel(); this.onState(false); }
 }
 
+// ---------- 마이크 ----------
+// 마이크를 한 번만 열어 인식과 크기 재기에 함께 쓴다. 소리를 저장하지 않는다.
+// 휴대폰은 두 곳에서 마이크를 쓰면 인식이 끊기므로 브라우저에 맡긴다.
+const OWN_MIC = !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) && +(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1] || 0) >= 135;
+class Mic {
+  constructor(st) { this.st = st; this.track = st.getAudioTracks()[0]; this.name = this.track.label; this.c = new AudioContext(); this.a = this.c.createAnalyser(); this.d = new Float32Array(this.a.fftSize = 512); this.c.createMediaStreamSource(st).connect(this.a); this.c.resume(); this.peak = 0; this.t = setInterval(() => this.level(), 100); }
+  level() { this.a.getFloatTimeDomainData(this.d); let s = 0; for (const x of this.d) s += x * x; s = Math.sqrt(s / this.d.length); this.peak = Math.max(this.peak, s); return Math.min(1, s * 7); }
+  close() { clearInterval(this.t); this.st.getTracks().forEach(t => t.stop()); this.c.close(); }
+}
+
 // ---------- 듣기 ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const canListen = !!SR;
@@ -67,15 +77,23 @@ export class Listener {
   constructor(h) { this.h = h; this.mode = 'off'; this.paused = false; this.fail = 0; }
   command() { this.want('command'); }
   wake() { this.want('wake'); }
-  off() { this.mode = 'off'; clearTimeout(this.t); this.stopRec(); this.h.mode('off'); }
+  off() { this.mode = 'off'; clearTimeout(this.t); this.stopRec(); this.closeMic(); this.h.mode('off'); }
+  /** 지금 목소리 크기(0~1). 잴 수 없으면 null */
+  level() { return this.mic?.level() ?? null; }
+  closeMic() { this.mic?.close(); this.mic = null; }
+  /** 왜 못 들었는지: quiet(소리가 안 들어옴) | browser(소리는 났는데 글자로 못 바꿈) | '' */
+  why() { const p = this.mic?.peak; return p !== undefined && p < 0.004 ? 'quiet' : this.blank && (p === undefined || p > 0.02) ? 'browser' : ''; }
+  miss() { this.h.empty(this.why(), this.mic?.name || ''); }
   stopRec() { const r = this.rec; this.rec = null; if (r) { r.onend = r.onresult = r.onerror = null; r.abort(); } }
   /** 자비스가 말하는 동안에는 자기 목소리를 듣지 않게 쉰다 */
   pause(p) { if (this.paused === p) return; this.paused = p; if (this.mode === 'off') return; if (p) this.stopRec(); else this.start(); }
-  want(m) { if (!SR) return this.h.error('이 브라우저는 음성 인식을 지원하지 않습니다. Edge나 Chrome을 쓰거나 글로 입력하세요.'); this.mode = m; this.text = ''; this.h.mode(m); this.stopRec(); if (!this.paused) this.start(); }
-  start() {
+  want(m) { if (!SR) return this.h.error('이 브라우저는 음성 인식을 지원하지 않습니다. Edge나 Chrome을 쓰거나 글로 입력하세요.'); this.mode = m; this.text = ''; this.blank = false; if (this.mic) this.mic.peak = 0; this.h.mode(m); this.stopRec(); if (!this.paused) this.start(); }
+  async start() {
     clearTimeout(this.t);
     const r = this.rec = new SR(); r.lang = 'ko-KR'; r.continuous = true; r.interimResults = true; const born = Date.now();
     r.onresult = e => {
+      // 엣지는 못 알아들으면 빈 글자를 결과로 보낸다. 들은 것으로 치지 않는다.
+      if (![...e.results].some(x => x[0].transcript.trim())) { this.blank = true; return; }
       this.fail = 0; let s = ''; for (const x of e.results) s += x[0].transcript;
       if (this.mode === 'wake') {
         const i = s.search(WAKE); if (i < 0) { if (e.results.length > 12) { this.stopRec(); this.start(); } return; }
@@ -87,29 +105,30 @@ export class Listener {
     r.onerror = e => { if (ERR[e.error]) { this.off(); this.h.error(ERR[e.error]); } };
     r.onend = () => {
       if (this.rec !== r) return; this.rec = null; if (this.text) return this.finish();
-      if (this.mode === 'command') { this.h.empty(); return; }
+      if (this.mode === 'command') { this.miss(); return; }
       if (this.mode === 'wake' && !this.paused) { this.fail = Date.now() - born < 1500 ? this.fail + 1 : 0; setTimeout(() => { if (this.mode === 'wake' && !this.rec && !this.paused) this.start(); }, Math.min(15000, 300 * 2 ** this.fail)); }
     };
-    if (this.mode === 'command') this.t = setTimeout(() => this.finish(), 8000);
-    try { r.start(); } catch (e) { this.off(); this.h.error('음성 인식을 시작하지 못했습니다: ' + e.message); }
+    // 마이크 허용 창을 읽는 시간은 빼고, 실제로 듣기 시작한 뒤부터 센다
+    r.onaudiostart = () => { if (this.rec === r && this.mode === 'command' && !this.text) { clearTimeout(this.t); this.t = setTimeout(() => this.finish(), 8000); } };
+    if (this.mic?.track.readyState === 'ended') this.closeMic();   // 마이크를 뽑았다 꽂은 경우
+    if (OWN_MIC && !this.mic) {
+      try {
+        const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (this.rec !== r) { st.getTracks().forEach(t => t.stop()); return; }
+        this.mic = new Mic(st);
+      } catch (e) {
+        if (this.rec !== r) return; const k = { NotAllowedError: 'not-allowed', NotFoundError: 'audio-capture' }[e.name];
+        if (k) { this.off(); this.h.error(ERR[k]); return; }
+      }
+    }
+    try { if (this.mic) r.start(this.mic.track); else r.start(); } catch (e) { this.off(); this.h.error('음성 인식을 시작하지 못했습니다: ' + e.message); }
   }
   finish() {
     clearTimeout(this.t); const s = this.text, woke = this.woke; this.text = ''; this.woke = false; this.stopRec();
     if (s) return this.h.final(s);
     if (woke) return this.command();              // "자비스"만 부르면 다음 말을 기다린다
-    this.h.empty();
+    this.miss();
   }
-}
-
-// ---------- 마이크 크기 ----------
-let mic = null;
-/** 듣는 동안 구체가 실제 목소리 크기에 반응하도록 크기만 잰다. 소리를 저장하거나 보내지 않는다. */
-export async function micLevel(on) {
-  if (!on) { mic?.stop(); mic = null; return null; } if (mic) return mic.read;
-  if ((await navigator.permissions.query({ name: 'microphone' })).state !== 'granted') return null;   // 권한 창을 두 번 띄우지 않는다
-  const st = await navigator.mediaDevices.getUserMedia({ audio: true }), c = new AudioContext(), a = c.createAnalyser(), d = new Float32Array(a.fftSize = 512); c.createMediaStreamSource(st).connect(a);
-  mic = { read: () => { a.getFloatTimeDomainData(d); let s = 0; for (const x of d) s += x * x; return Math.min(1, Math.sqrt(s / d.length) * 7); }, stop: () => { st.getTracks().forEach(t => t.stop()); c.close(); } };
-  return mic.read;
 }
 
 // ---------- 박수 두 번 ----------
