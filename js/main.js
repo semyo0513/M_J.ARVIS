@@ -2,7 +2,7 @@
 import { S, CONFIG, init, save, load, useBackend, newState, uid } from './state.js';
 import { Desk } from './desk.js';
 import { ask, warm, pickBrain, claudeCode, listModels } from './ai.js';
-import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, MOBILE, IOS, IN_APP, hush, askPhrase } from './voice.js';
+import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, MOBILE, IOS, IN_APP, hush, askPhrase, wakeAudio, unlocked } from './voice.js';
 import { initHud, setHud, applyPerf, setMeter, setGauge, getLevel, intro, isEco } from './hud.js';
 import { tryLocal, uiTools, openTool, systemPrompt, weatherData, briefing, hhmm } from './skills.js';
 
@@ -101,7 +101,7 @@ const listener = new Listener({
   woke: () => { sound('yes_sir'); listenMode = 'command'; refresh(); }, interim: t => caption(t || '말씀하세요.'),
   final: t => { deaf = 0; rest(); spoken = true; submit(t, true); }, empty: (why, mic) => {
     // 효과음 때문에 인식이 먹통이 되는 휴대폰이면 효과음을 스스로 끈다
-    if (MOBILE && S.cfg.sounds && listener.dead && ++deaf >= 2) { deaf = 0; S.cfg.sounds = false; save(); add($('log'), 'note', '음성 인식이 잘 되도록 이 휴대폰의 효과음을 껐습니다. 설정에서 다시 켤 수 있습니다.'); const b = document.querySelector('[data-cfg="sounds"]'); if (b) b.checked = false; }
+    if (MOBILE && S.cfg.sounds && listener.dead && ++deaf >= 2) { deaf = 0; if (IOS && S.cfg.iosClip !== false) { S.cfg.iosClip = false; save(); add($('log'), 'note', '음성 인식이 잘 되도록 누를 때 나는 소리를 "네, ' + S.cfg.callMe + '"으로 바꿨습니다.'); } else { S.cfg.sounds = false; save(); add($('log'), 'note', '음성 인식이 잘 되도록 이 휴대폰의 효과음을 껐습니다. 설정에서 다시 켤 수 있습니다.'); const b = document.querySelector('[data-cfg="sounds"]'); if (b) b.checked = false; } }
     rest(); const chrome = !/Edg\//.test(navigator.userAgent);
     const m = why === 'quiet' ? `마이크에서 소리가 들어오지 않습니다(${mic || '기본 마이크'}). 마이크 전원과 윈도우 설정의 입력 장치를 확인하세요.`
       : why === 'browser' ? `목소리는 들리지만 ${chrome ? '브라우저가' : '엣지가'} 글자로 바꾸지 못했습니다. ${chrome ? '다시 말씀해 주세요.' : DESKTOP ? '크롬을 설치한 뒤 자비스를 다시 켜 주세요.' : '크롬에서 열어 주세요.'}`
@@ -113,16 +113,22 @@ const listener = new Listener({
 setMeter(() => listener.level());
 const rest = () => S.cfg.wake ? listener.wake() : listener.off();
 let cue = null, deaf = 0;     // 휴대폰에서 듣기 전에 내는 효과음, 효과음 뒤 듣기가 먹통이었던 횟수
+/** 아이폰: 원래 음성을 낸 뒤 듣는다. 처음 누를 때는 말하기 허용부터 소리 없이 받는다. */
+function iosCue(me) {
+  if (!S.cfg.sounds || S.cfg.iosClip === false) return S.cfg.speak ? askPhrase(`네, ${S.cfg.callMe}.`, S.cfg.sounds ? 1 : 0) : null;
+  wakeAudio(); const ready = S.cfg.speak && !unlocked ? askPhrase('네', 0) : Promise.resolve();
+  return ready.then(() => cue === me && !me.skip ? sound('standby', 0.5) : null);
+}
 function talk() {
   if (listenMode === 'command') { listener.finish(); return; }
-  if (cue) { hush(); return; }                 // 효과음 도중에 한 번 더 누르면 바로 듣는다
+  if (cue) { cue.skip = true; hush(); return; }                 // 효과음 도중에 한 번 더 누르면 바로 듣는다
   stopAll(false);
   if (!MOBILE) { sound('standby', 0.35); listener.command(); }
   else {
     navigator.vibrate?.(30);
-    const first = IOS ? S.cfg.speak && (() => askPhrase(`네, ${S.cfg.callMe}.`, S.cfg.sounds ? 1 : 0)) : S.cfg.sounds && (() => sound('standby', 0.35));
+    const first = IOS ? (S.cfg.speak || S.cfg.sounds) && iosCue : S.cfg.sounds && (() => sound('standby', 0.35));
     if (!first) listener.command();
-    else { listener.off(); const me = cue = {}; caption('준비합니다.'); Promise.resolve(first()).then(() => { if (cue !== me) return; cue = null; listener.command(); }); }
+    else { listener.off(); const me = cue = {}; caption('준비합니다.'); Promise.resolve(first(me)).then(() => { if (cue !== me) return; cue = null; listener.command(); }); }
   }
   warm(desk, systemPrompt(desk, false));
 }
@@ -238,7 +244,7 @@ function openSettings(sec) {
 document.querySelector('.dbody').addEventListener('change', async e => {
   const i = e.target, k = i.dataset.cfg; if (!k) return; S.cfg[k] = i.type === 'checkbox' ? i.checked : typeof S.cfg[k] === 'number' ? +i.value : i.value.trim(); save();
   if (k === 'wake') { if (S.cfg.wake && !canListen) { S.cfg.wake = i.checked = false; toast('이 브라우저는 음성 인식을 지원하지 않습니다. 크롬(아이폰은 사파리)을 쓰세요.', true); } rest(); }
-  if (k === 'clap') await startClap(); if (k === 'perf') applyPerf(); if (k === 'region') showWeather(); if (k === 'speak' && !S.cfg.speak) speaker.stop(); badges();
+  if (k === 'clap') await startClap(); if (k === 'perf') applyPerf(); if (k === 'region') showWeather(); if (k === 'sounds' && S.cfg.sounds) S.cfg.iosClip = true; if (k === 'speak' && !S.cfg.speak) speaker.stop(); badges();
 });
 async function startClap() { try { await clap(S.cfg.clap, () => { if (listenMode !== 'command') talk(); }); } catch { S.cfg.clap = false; save(); toast('마이크를 쓸 수 없어 박수 감지를 껐습니다.', true); } }
 for (const b of document.querySelectorAll('[data-models]')) b.onclick = async () => {

@@ -23,11 +23,11 @@ export let hearing = false;
 const clip = n => clips[n] ||= fetch(`sounds/${n}.wav`).then(r => r.arrayBuffer()).then(b => actx.decodeAudioData(b)).catch(() => { delete clips[n]; return null; });
 export const hush = () => stopClip?.();
 function phoneSound(name, vol) {
-  if (IOS || hearing || !actx) return playing;   // 아이폰은 효과음 대신 askPhrase로 대답한다
+  if ((IOS && name !== 'standby') || hearing || !actx) return playing;   // 아이폰은 답을 말하기 직전의 효과음은 내지 않는다
   hush();
   return playing = new Promise(done => {
-    let src = null, over = false; const t = setTimeout(() => end(), 3500);
-    const end = () => { if (over) return; over = true; clearTimeout(t); if (stopClip === end) stopClip = null; try { src?.stop(); } catch { /* 이미 끝남 */ } if (!stopClip) actx.suspend().catch(() => {}); done(); };
+    let src = null, over = false; const t = setTimeout(() => { if (IOS && !src) { actx.close().catch(() => {}); actx = null; } end(); }, IOS ? 2500 : 3500);   // 아이폰에서 오디오가 깨어나지 않으면 다음에 새로 만든다
+    const end = () => { if (over) return; over = true; clearTimeout(t); if (stopClip === end) stopClip = null; try { src?.stop(); } catch { /* 이미 끝남 */ } if (stopClip || !actx) return done(); const rest = actx.suspend().catch(() => {}); if (IOS) Promise.race([rest, new Promise(r => setTimeout(r, 300))]).then(done); else done(); };
     stopClip = end;
     Promise.all([clip(name), actx.resume()]).then(([b]) => {
       if (over) return; if (!b) return end();
@@ -35,6 +35,8 @@ function phoneSound(name, vol) {
     }).catch(end);
   });
 }
+/** 아이폰: 누른 순간에 불러야 소리를 낼 수 있다 */
+export function wakeAudio() { try { actx ||= new AudioContext(); actx.resume().catch(() => {}); clip('standby'); } catch { /* 효과음 없이 쓴다 */ } }
 if (MOBILE && !IOS) addEventListener('touchend', () => { try { actx = new AudioContext(); actx.resume(); clip('standby'); } catch { /* 효과음 없이 쓴다 */ } }, { capture: true, once: true });
 export const ack = () => sound('ack_' + (1 + Math.floor(Math.random() * 10)));
 let ringer = null;
@@ -55,7 +57,7 @@ export const speakable = t => t.replace(/```[\s\S]*?(```|$)/g, ' 코드는 화�
 
 // 휴대폰은 화면을 누른 순간에 한 번 말해 두어야, 나중에(듣고 난 뒤에) 말하는 것이 허용된다.
 // 아이폰은 허용되지 않은 말하기를 오류도 없이 무시한다. 스크롤한 터치는 인정되지 않으므로 click을 쓴다.
-let unlocked = false;
+export let unlocked = false;
 if (MOBILE && synth) {
   const unlock = () => {
     if (unlocked || hearing || !S.cfg.speak) return; unlocked = true; if (synth.speaking || synth.pending) return;
