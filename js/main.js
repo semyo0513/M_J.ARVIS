@@ -2,7 +2,7 @@
 import { S, CONFIG, init, save, load, useBackend, newState, uid } from './state.js';
 import { Desk } from './desk.js';
 import { ask, warm, pickBrain, claudeCode, listModels } from './ai.js';
-import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen } from './voice.js';
+import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, MOBILE, IN_APP } from './voice.js';
 import { initHud, setHud, applyPerf, setMeter, setGauge, getLevel, intro, isEco } from './hud.js';
 import { tryLocal, uiTools, openTool, systemPrompt, weatherData, briefing, hhmm } from './skills.js';
 
@@ -100,13 +100,14 @@ const listener = new Listener({
     rest(); const chrome = !/Edg\//.test(navigator.userAgent);
     const m = why === 'quiet' ? `마이크에서 소리가 들어오지 않습니다(${mic || '기본 마이크'}). 마이크 전원과 윈도우 설정의 입력 장치를 확인하세요.`
       : why === 'browser' ? `목소리는 들리지만 ${chrome ? '브라우저가' : '엣지가'} 글자로 바꾸지 못했습니다. ${chrome ? '다시 말씀해 주세요.' : DESKTOP ? '크롬을 설치한 뒤 자비스를 다시 켜 주세요.' : '크롬에서 열어 주세요.'}`
+      : IN_APP ? '이 앱 안에서는 음성 인식이 막혀 있을 수 있습니다. 크롬(아이폰은 사파리)에서 열어 주세요.'
       : '들은 말이 없습니다. 다시 눌러 말씀하세요.';
-    caption(m); if (why) add($('log'), 'err', m);
-  }, error: t => { listenMode = 'off'; refresh(); toast(t, true); }
+    caption(m); if (why || MOBILE) add($('log'), 'err', m + (MOBILE ? ` 급하면 입력칸을 누르고 키보드의 마이크로 말씀하세요.\n진단: ${listener.trace()}` : ''));
+  }, error: t => { listenMode = 'off'; refresh(); toast(t, true); if (MOBILE) add($('log'), 'err', `${t}\n진단: ${listener.trace()}`); }
 });
 setMeter(() => listener.level());
 const rest = () => S.cfg.wake ? listener.wake() : listener.off();
-function talk() { if (listenMode === 'command') { listener.finish(); return; } stopAll(false); sound('standby', 0.35); listener.command(); warm(desk, systemPrompt(desk, false)); }
+function talk() { if (listenMode === 'command') { listener.finish(); return; } stopAll(false); if (MOBILE) navigator.vibrate?.(30); else sound('standby', 0.35); listener.command(); warm(desk, systemPrompt(desk, false)); }
 function stopAll(note = true) {
   const had = job || speaker.busy || codeJob; if (tab === 'code' && codeJob) codeJob.abort(); else { job?.abort(); routineStop = true; } speaker.stop();
   if (note && had) caption('멈췄습니다.'); refresh();
@@ -217,7 +218,7 @@ function openSettings(sec) {
 }
 document.querySelector('.dbody').addEventListener('change', async e => {
   const i = e.target, k = i.dataset.cfg; if (!k) return; S.cfg[k] = i.type === 'checkbox' ? i.checked : typeof S.cfg[k] === 'number' ? +i.value : i.value.trim(); save();
-  if (k === 'wake') { if (S.cfg.wake && !canListen) { S.cfg.wake = i.checked = false; toast('이 브라우저는 음성 인식을 지원하지 않습니다. Edge나 Chrome을 쓰세요.', true); } rest(); }
+  if (k === 'wake') { if (S.cfg.wake && !canListen) { S.cfg.wake = i.checked = false; toast('이 브라우저는 음성 인식을 지원하지 않습니다. 크롬(아이폰은 사파리)을 쓰세요.', true); } rest(); }
   if (k === 'clap') await startClap(); if (k === 'perf') applyPerf(); if (k === 'region') showWeather(); if (k === 'speak' && !S.cfg.speak) speaker.stop(); badges();
 });
 async function startClap() { try { await clap(S.cfg.clap, () => { if (listenMode !== 'command') talk(); }); } catch { S.cfg.clap = false; save(); toast('마이크를 쓸 수 없어 박수 감지를 껐습니다.', true); } }
