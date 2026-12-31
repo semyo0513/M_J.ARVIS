@@ -2,7 +2,7 @@
 import { S, CONFIG, init, save, load, useBackend, newState, uid } from './state.js';
 import { Desk } from './desk.js';
 import { ask, warm, pickBrain, claudeCode, listModels } from './ai.js';
-import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, MOBILE, IN_APP } from './voice.js';
+import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, MOBILE, IOS, IN_APP, hush } from './voice.js';
 import { initHud, setHud, applyPerf, setMeter, setGauge, getLevel, intro, isEco } from './hud.js';
 import { tryLocal, uiTools, openTool, systemPrompt, weatherData, briefing, hhmm } from './skills.js';
 
@@ -96,7 +96,9 @@ let spoken = false;     // 말로 시작한 대화인지
 const listener = new Listener({
   mode: m => { listenMode = m; refresh(); if (m === 'command') caption('말씀하세요.'); },
   woke: () => { sound('yes_sir'); listenMode = 'command'; refresh(); }, interim: t => caption(t || '말씀하세요.'),
-  final: t => { rest(); spoken = true; submit(t, true); }, empty: (why, mic) => {
+  final: t => { deaf = 0; rest(); spoken = true; submit(t, true); }, empty: (why, mic) => {
+    // 효과음 때문에 인식이 먹통이 되는 휴대폰이면 효과음을 스스로 끈다
+    if (MOBILE && S.cfg.sounds && listener.dead && ++deaf >= 2) { deaf = 0; S.cfg.sounds = false; save(); add($('log'), 'note', '음성 인식이 잘 되도록 이 휴대폰의 효과음을 껐습니다. 설정에서 다시 켤 수 있습니다.'); const b = document.querySelector('[data-cfg="sounds"]'); if (b) b.checked = false; }
     rest(); const chrome = !/Edg\//.test(navigator.userAgent);
     const m = why === 'quiet' ? `마이크에서 소리가 들어오지 않습니다(${mic || '기본 마이크'}). 마이크 전원과 윈도우 설정의 입력 장치를 확인하세요.`
       : why === 'browser' ? `목소리는 들리지만 ${chrome ? '브라우저가' : '엣지가'} 글자로 바꾸지 못했습니다. ${chrome ? '다시 말씀해 주세요.' : DESKTOP ? '크롬을 설치한 뒤 자비스를 다시 켜 주세요.' : '크롬에서 열어 주세요.'}`
@@ -107,8 +109,21 @@ const listener = new Listener({
 });
 setMeter(() => listener.level());
 const rest = () => S.cfg.wake ? listener.wake() : listener.off();
-function talk() { if (listenMode === 'command') { listener.finish(); return; } stopAll(false); if (MOBILE) navigator.vibrate?.(30); else sound('standby', 0.35); listener.command(); warm(desk, systemPrompt(desk, false)); }
+let cue = null, deaf = 0;     // 휴대폰에서 듣기 전에 내는 효과음, 효과음 뒤 듣기가 먹통이었던 횟수
+function talk() {
+  if (listenMode === 'command') { listener.finish(); return; }
+  if (cue) { hush(); return; }                 // 효과음 도중에 한 번 더 누르면 바로 듣는다
+  stopAll(false);
+  if (!MOBILE) { sound('standby', 0.35); listener.command(); }
+  else {
+    navigator.vibrate?.(30);
+    if (IOS || !S.cfg.sounds) listener.command();
+    else { listener.off(); const me = cue = {}; caption('준비합니다.'); Promise.resolve(sound('standby', 0.35)).then(() => { if (cue !== me) return; cue = null; listener.command(); }); }
+  }
+  warm(desk, systemPrompt(desk, false));
+}
 function stopAll(note = true) {
+  cue = null;
   const had = job || speaker.busy || codeJob; if (tab === 'code' && codeJob) codeJob.abort(); else { job?.abort(); routineStop = true; } speaker.stop();
   if (note && had) caption('멈췄습니다.'); refresh();
 }
@@ -136,7 +151,7 @@ async function submit(text, voice) {
 }
 
 async function run(text, voice, shown) {
-  if (job) job.abort(); speaker.stop(); const me = job = new AbortController(), img = image; setImage(''); const log = $('log'); add(log, 'user', shown || text, img); refresh();
+  cue = null; if (job) job.abort(); speaker.stop(); const me = job = new AbortController(), img = image; setImage(''); const log = $('log'); add(log, 'user', shown || text, img); refresh();
   const history = S.chat.filter(m => m.role !== 'note').slice(-CONFIG.HISTORY_TURNS); keep('user', text);
   const out = streamer(log, true);
   try {
@@ -152,7 +167,7 @@ async function run(text, voice, shown) {
   } catch (e) {
     out.end();
     if (me.signal.aborted || e.name === 'AbortError') add(log, 'note', '중지했습니다.');
-    else { console.error(e); if (e.code === 'login') checkAccount().then(() => openLogin()); const t = e instanceof TypeError && /fetch/i.test(e.message) ? '인터넷에 연결하지 못했습니다. 연결을 확인하고 다시 시도하세요.' : e.message; add(log, 'err', t); caption(t); sound('camera_fail', 0.35); spoken = false; speaker.say(t.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')); }
+    else { console.error(e); if (e.code === 'login') checkAccount().then(() => openLogin()); const t = e instanceof TypeError && /fetch/i.test(e.message) ? '인터넷에 연결하지 못했습니다. 연결을 확인하고 다시 시도하세요.' : e.message; add(log, 'err', t); caption(t); if (!MOBILE || !S.cfg.speak) sound('camera_fail', 0.35); spoken = false; speaker.say(t.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')); }
   } finally { if (job === me) { job = null; step(); const n = steps; setTimeout(() => { if (steps === n && !job) clearSteps(); }, 2500); } refresh(); }
 }
 
