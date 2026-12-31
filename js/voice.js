@@ -23,7 +23,7 @@ export let hearing = false;
 const clip = n => clips[n] ||= fetch(`sounds/${n}.wav`).then(r => r.arrayBuffer()).then(b => actx.decodeAudioData(b)).catch(() => { delete clips[n]; return null; });
 export const hush = () => stopClip?.();
 function phoneSound(name, vol) {
-  if (hearing || !actx) return playing;
+  if (IOS || hearing || !actx) return playing;   // 아이폰은 효과음 대신 askPhrase로 대답한다
   hush();
   return playing = new Promise(done => {
     let src = null, over = false; const t = setTimeout(() => end(), 3500);
@@ -35,7 +35,7 @@ function phoneSound(name, vol) {
     }).catch(end);
   });
 }
-if (MOBILE) addEventListener('touchend', () => { try { actx = new AudioContext(); actx.resume(); if (!IOS) clip('standby'); } catch { /* 효과음 없이 쓴다 */ } }, { capture: true, once: true });
+if (MOBILE && !IOS) addEventListener('touchend', () => { try { actx = new AudioContext(); actx.resume(); clip('standby'); } catch { /* 효과음 없이 쓴다 */ } }, { capture: true, once: true });
 export const ack = () => sound('ack_' + (1 + Math.floor(Math.random() * 10)));
 let ringer = null;
 export function ring() {
@@ -53,14 +53,33 @@ export function pickVoice() {
 }
 export const speakable = t => t.replace(/```[\s\S]*?(```|$)/g, ' 코드는 화면에 표시했습니다. ').replace(/https?:\/\/\S+/g, ' 링크 ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^\s*[-*•]\s+/gm, '').replace(/[*#_`>|~]/g, ' ').replace(/\p{Extended_Pictographic}/gu, '').replace(/[ \t]+/g, ' ').trim();
 
-// 휴대폰은 화면을 누른 순간에 한 번 말해 두어야, 나중에(듣고 난 뒤에) 말하는 것이 허용된다
+// 휴대폰은 화면을 누른 순간에 한 번 말해 두어야, 나중에(듣고 난 뒤에) 말하는 것이 허용된다.
+// 아이폰은 허용되지 않은 말하기를 오류도 없이 무시한다. 스크롤한 터치는 인정되지 않으므로 click을 쓴다.
+let unlocked = false;
 if (MOBILE && synth) {
-  const unlock = () => { removeEventListener('touchend', unlock, true); if (synth.speaking || synth.pending) return; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ko-KR'; synth.speak(u); };
-  addEventListener('touchend', unlock, true); synth.getVoices();
+  const unlock = () => {
+    if (unlocked || hearing || !S.cfg.speak) return; unlocked = true; if (synth.speaking || synth.pending) return;
+    const u = new SpeechSynthesisUtterance(IOS ? '네' : ' '); u.volume = 0; u.lang = 'ko-KR'; synth.speak(u);
+  };
+  addEventListener('click', unlock); addEventListener('keydown', unlock); synth.getVoices();
 }
+/** 아이폰: 누른 순간 짧게 대답하고, 끝나면 풀린다. 말하기 허용도 함께 받는다. 대답이 안 나와도 듣기는 시작한다. */
+export function askPhrase(text, vol) {
+  if (!synth) return Promise.resolve();
+  return new Promise(done => {
+    let over = false, t = 0; const u = new SpeechSynthesisUtterance(text); u.lang = 'ko-KR'; u.volume = vol; u.rate = S.cfg.rate; u.pitch = S.cfg.pitch;
+    const v = voices().find(x => x.name === S.cfg.voice); if (v) u.voice = v;
+    const end = cut => { if (over) return; over = true; clearTimeout(t); if (stopClip === skip) stopClip = null; if (cut) synth.cancel(); setTimeout(done, cut ? 100 : 250); };
+    const skip = () => end(true); stopClip = skip;
+    u.onstart = () => { clearTimeout(t); t = setTimeout(skip, 4000); }; u.onend = () => end(false); u.onerror = () => end(false);
+    t = setTimeout(skip, 1500); unlocked = true; synth.speak(u);
+  });
+}
+/** 음성 인식이 마이크를 완전히 놓으면 풀리는 약속 */
+let released = Promise.resolve();
 
 export class Speaker {
-  constructor(onState, onFail) { this.onFail = onFail; this.onState = onState; this.queue = []; this.buf = ''; this.live = null; this.code = false; }
+  constructor(onState, onFail) { this.onFail = onFail; this.onState = onState; this.queue = []; this.buf = ''; this.live = null; this.code = false; this.lost = null; }
   get busy() { return !!this.live || this.queue.length > 0; }
   /** 답이 오는 대로 문장 단위로 읽는다. 전체가 끝나길 기다리지 않아 빠르게 느껴진다. */
   feed(t) {
@@ -73,15 +92,25 @@ export class Speaker {
   flush() { const b = this.buf; this.buf = ''; if (b.trim()) this.push(b); }
   say(t) { if (S.cfg.speak && synth) this.push(t); }
   push(t) {
-    for (const s of speakable(t).split(/(?<=[.!?。])\s+|\n+/)) if (/[\p{L}\p{N}]/u.test(s)) this.queue.push(s);
+    const to = this.lost || this.queue;      // 소리가 막혔으면 모아 두었다가 단추를 누를 때 읽는다
+    for (const s of speakable(t).split(/(?<=[.!?。])\s+|\n+/)) if (/[\p{L}\p{N}]/u.test(s)) to.push(s);
+    if (this.lost) return;
     this.next();
+  }
+  /** 막혔던 답을 단추를 누른 순간에 바로 읽는다 */
+  replay(list) {
+    this.stop(); this.queue = [...list]; const s = this.queue.shift(); if (!s) return;
+    this.onState(true); const me = this.live = { s }; unlocked = true; this.speak(s, me, 1);
   }
   next() {
     if (this.live) return;
     const s = this.queue.shift(); if (!s) { this.onState(false); return; }
     this.onState(true);      // 듣고 있었다면 여기서 마이크를 놓는다
     const me = this.live = { s };
-    if (MOBILE) playing.then(() => { if (this.live === me) this.watch = setTimeout(() => { if (this.live === me) this.speak(s, me, 0); }, 200); }); else this.speak(s, me, 0);   // 휴대폰은 마이크가 완전히 꺼질 틈을 준다
+    if (MOBILE) Promise.all([playing, released]).then(() => {
+      if (this.live !== me) return; const stuck = synth.speaking || synth.pending; if (stuck) synth.cancel();   // 끝나지 않은 말이 뒤를 막고 있으면 비운다
+      this.watch = setTimeout(() => { if (this.live === me) this.speak(s, me, 0); }, stuck ? 350 : 200);
+    }); else this.speak(s, me, 0);   // 휴대폰은 마이크가 완전히 꺼질 틈을 준다
   }
   /** 한 문장을 읽는다. 소리가 시작되지 않으면 기본 목소리로 한 번 더 해 보고, 그래도 안 되면 알린다. */
   speak(s, me, tries) {
@@ -93,17 +122,17 @@ export class Speaker {
     const fail = why => {
       if (over || this.live !== me) return; over = true; clearTimeout(this.guard); clearTimeout(this.watch); synth.cancel();
       if (!tries) { this.watch = setTimeout(() => { if (this.live === me) this.speak(s, me, 1); }, 300); return; }
-      this.queue = []; this.live = null; this.onFail?.(`${why}, 한국어 목소리 ${voices().length}개`); this.next();
+      this.lost = [s, ...this.queue]; this.queue = []; this.live = null; this.onFail?.(`${why}, 허용 ${unlocked ? '받음' : '안 받음'}, 한국어 목소리 ${voices().length}개`, this.lost); this.next();
     };
     u.onstart = () => { began = true; clearTimeout(this.watch); pulse(0.7); };
     u.onboundary = () => { began = true; pulse(0.55 + Math.random() * 0.35); };
     u.onend = next; u.onerror = e => { if (began || !MOBILE) next(); else fail(e.error || '오류'); };
     // 일부 브라우저는 끝났다는 신호를 주지 않아 멈춘 것처럼 보인다 → 시간 제한으로 다음 문장 진행
     this.guard = setTimeout(() => { if (over) return; synth.cancel(); next(); }, (MOBILE ? 9000 : 4000) + s.length * 350);
-    if (MOBILE) this.watch = setTimeout(() => { if (!began) fail('시작 안 됨'); }, 5000);
+    if (MOBILE) this.watch = setTimeout(() => { if (!began) fail('시작 안 됨'); }, 3000);
     synth.resume(); synth.speak(u);
   }
-  stop() { this.queue = []; this.buf = ''; this.live = null; clearTimeout(this.guard); clearTimeout(this.watch); if (synth && (synth.speaking || synth.pending)) synth.cancel(); this.onState(false); }
+  stop() { this.lost = null; this.queue = []; this.buf = ''; this.live = null; clearTimeout(this.guard); clearTimeout(this.watch); if (synth && (synth.speaking || synth.pending)) synth.cancel(); this.onState(false); }
 }
 
 // ---------- 마이크 ----------
@@ -139,7 +168,12 @@ export class Listener {
   miss() { this.h.empty(this.why(), this.mic?.name || ''); }
   /** 소리나 말이 들어온 흔적도, 오류도 없이 끝났는지 */
   get dead() { return !this.log.some(x => /^(말|결과|오류)/.test(x)); }
-  stopRec() { hearing = false; const r = this.rec; this.rec = null; if (r) { r.onend = r.onresult = r.onerror = null; r.abort(); } }
+  stopRec() { hearing = false; const r = this.rec; this.rec = null; if (!r) return; r.onend = r.onresult = r.onerror = null;
+    if (!MOBILE) { r.abort(); return; }
+    // 휴대폰은 강제로 끊으면 뒤이은 말하기나 듣기가 막힐 수 있어, 멈춘 뒤 닫힐 때까지 기다린다
+    released = new Promise(ok => { const t = setTimeout(() => { r.abort(); this.note('강제닫힘'); ok(); }, 1500); r.addEventListener('end', () => { clearTimeout(t); this.note('닫힘'); ok(); }, { once: true }); });
+    try { r.stop(); } catch { r.abort(); }
+  }
   /** 자비스가 말하는 동안에는 자기 목소리를 듣지 않게 쉰다 */
   pause(p) { if (this.paused === p) return; this.paused = p; if (this.mode === 'off') return; if (p) this.stopRec(); else this.start(); }
   want(m) { if (!SR) return this.h.error('이 브라우저는 음성 인식을 지원하지 않습니다. 크롬(아이폰은 사파리)에서 열거나 글로 입력하세요.'); this.mode = m; this.log = []; this.t0 = Date.now(); this.again = false; this.text = ''; this.blank = false; if (this.mic) this.mic.peak = 0; this.h.mode(m); this.stopRec(); if (!this.paused) this.start(); }
@@ -171,6 +205,7 @@ export class Listener {
     r.onaudiostart = () => { if (this.rec === r && this.mode === 'command' && !this.text) { clearTimeout(this.t); this.t = setTimeout(() => this.finish(), 8000); } };
     // 아무 신호도 주지 않는 브라우저에서 끝없이 듣는 척하지 않는다
     r.onstart = () => { if (this.rec === r && this.mode === 'command' && !this.text) { clearTimeout(this.t); this.t = setTimeout(() => this.finish(), 12000); } };
+    if (MOBILE) { await released; if (this.rec !== r) return; }
     if (this.mic?.track.readyState === 'ended') this.closeMic();   // 마이크를 뽑았다 꽂은 경우
     if (OWN_MIC && !this.mic) {
       try {

@@ -2,7 +2,7 @@
 import { S, CONFIG, init, save, load, useBackend, newState, uid } from './state.js';
 import { Desk } from './desk.js';
 import { ask, warm, pickBrain, claudeCode, listModels } from './ai.js';
-import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, MOBILE, IOS, IN_APP, hush } from './voice.js';
+import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, MOBILE, IOS, IN_APP, hush, askPhrase } from './voice.js';
 import { initHud, setHud, applyPerf, setMeter, setGauge, getLevel, intro, isEco } from './hud.js';
 import { tryLocal, uiTools, openTool, systemPrompt, weatherData, briefing, hhmm } from './skills.js';
 
@@ -91,7 +91,10 @@ const speaker = new Speaker(on => {
   listener.pause(on); refresh();
   if (!on && speaker.wasOn && !job && spoken && S.cfg.follow && listenMode !== 'command') { spoken = false; listener.command(); }
   speaker.wasOn = on;
-}, why => add($('log'), 'err', `답을 소리로 읽지 못했습니다. 휴대폰의 미디어 음량과 무음 모드, 설정의 '텍스트 음성 변환(TTS)' 한국어 음성을 확인하세요.\n진단: ${why}, ${listener.trace()}`));
+}, (why, lost) => {
+  const box = add($('log'), 'err', `휴대폰이 소리를 막았습니다. 아래 단추를 누르면 읽어 드립니다. 그래도 안 들리면 음량과 무음 모드를 확인하세요.\n진단: ${why}, ${listener.trace()}`), b = el('button', 'replay');
+  b.type = 'button'; b.textContent = '눌러서 듣기'; b.onclick = () => { spoken = false; speaker.replay(lost); }; box.append(b); $('log').scrollTop = 1e9;
+});
 let spoken = false;     // 말로 시작한 대화인지
 const listener = new Listener({
   mode: m => { listenMode = m; refresh(); if (m === 'command') caption('말씀하세요.'); },
@@ -117,8 +120,9 @@ function talk() {
   if (!MOBILE) { sound('standby', 0.35); listener.command(); }
   else {
     navigator.vibrate?.(30);
-    if (IOS || !S.cfg.sounds) listener.command();
-    else { listener.off(); const me = cue = {}; caption('준비합니다.'); Promise.resolve(sound('standby', 0.35)).then(() => { if (cue !== me) return; cue = null; listener.command(); }); }
+    const first = IOS ? S.cfg.speak && (() => askPhrase(`네, ${S.cfg.callMe}.`, S.cfg.sounds ? 1 : 0)) : S.cfg.sounds && (() => sound('standby', 0.35));
+    if (!first) listener.command();
+    else { listener.off(); const me = cue = {}; caption('준비합니다.'); Promise.resolve(first()).then(() => { if (cue !== me) return; cue = null; listener.command(); }); }
   }
   warm(desk, systemPrompt(desk, false));
 }
