@@ -91,7 +91,7 @@ const speaker = new Speaker(on => {
   listener.pause(on); refresh();
   if (!on && speaker.wasOn && !job && spoken && S.cfg.follow && listenMode !== 'command') { spoken = false; listener.command(); }
   speaker.wasOn = on;
-});
+}, why => add($('log'), 'err', `답을 소리로 읽지 못했습니다. 휴대폰의 미디어 음량과 무음 모드, 설정의 '텍스트 음성 변환(TTS)' 한국어 음성을 확인하세요.\n진단: ${why}, ${listener.trace()}`));
 let spoken = false;     // 말로 시작한 대화인지
 const listener = new Listener({
   mode: m => { listenMode = m; refresh(); if (m === 'command') caption('말씀하세요.'); },
@@ -152,7 +152,7 @@ async function run(text, voice, shown) {
   } catch (e) {
     out.end();
     if (me.signal.aborted || e.name === 'AbortError') add(log, 'note', '중지했습니다.');
-    else { console.error(e); if (e.code === 'login') checkAccount().then(() => openLogin()); const t = e instanceof TypeError && /fetch/i.test(e.message) ? '인터넷에 연결하지 못했습니다. 연결을 확인하고 다시 시도하세요.' : e.message; add(log, 'err', t); caption(t); sound('camera_fail', 0.35); }
+    else { console.error(e); if (e.code === 'login') checkAccount().then(() => openLogin()); const t = e instanceof TypeError && /fetch/i.test(e.message) ? '인터넷에 연결하지 못했습니다. 연결을 확인하고 다시 시도하세요.' : e.message; add(log, 'err', t); caption(t); sound('camera_fail', 0.35); spoken = false; speaker.say(t.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')); }
   } finally { if (job === me) { job = null; step(); const n = steps; setTimeout(() => { if (steps === n && !job) clearSteps(); }, 2500); } refresh(); }
 }
 

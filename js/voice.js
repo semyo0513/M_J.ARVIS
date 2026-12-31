@@ -30,8 +30,14 @@ export function pickVoice() {
 }
 export const speakable = t => t.replace(/```[\s\S]*?(```|$)/g, ' 코드는 화면에 표시했습니다. ').replace(/https?:\/\/\S+/g, ' 링크 ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^\s*[-*•]\s+/gm, '').replace(/[*#_`>|~]/g, ' ').replace(/\p{Extended_Pictographic}/gu, '').replace(/[ \t]+/g, ' ').trim();
 
+// 휴대폰은 화면을 누른 순간에 한 번 말해 두어야, 나중에(듣고 난 뒤에) 말하는 것이 허용된다
+if (MOBILE && synth) {
+  const unlock = () => { removeEventListener('touchend', unlock, true); if (synth.speaking || synth.pending) return; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ko-KR'; synth.speak(u); };
+  addEventListener('touchend', unlock, true); synth.getVoices();
+}
+
 export class Speaker {
-  constructor(onState) { this.onState = onState; this.queue = []; this.buf = ''; this.live = null; this.code = false; }
+  constructor(onState, onFail) { this.onFail = onFail; this.onState = onState; this.queue = []; this.buf = ''; this.live = null; this.code = false; }
   get busy() { return !!this.live || this.queue.length > 0; }
   /** 답이 오는 대로 문장 단위로 읽는다. 전체가 끝나길 기다리지 않아 빠르게 느껴진다. */
   feed(t) {
@@ -50,15 +56,31 @@ export class Speaker {
   next() {
     if (this.live) return;
     const s = this.queue.shift(); if (!s) { this.onState(false); return; }
-    const u = this.live = new SpeechSynthesisUtterance(s); const v = pickVoice();
-    if (v) u.voice = v; u.lang = 'ko-KR'; u.pitch = S.cfg.pitch; u.rate = S.cfg.rate;
-    u.onboundary = () => pulse(0.55 + Math.random() * 0.35); u.onstart = () => pulse(0.7);
-    // 일부 브라우저는 끝났다는 신호를 주지 않아 멈춘 것처럼 보인다 → 시간 제한으로 다음 문장 진행
-    const done = () => { clearTimeout(this.guard); if (this.live !== u) return; this.live = null; this.next(); };
-    u.onend = u.onerror = done; this.guard = setTimeout(() => { synth.cancel(); done(); }, 4000 + s.length * 350);
-    this.onState(true); synth.speak(u);
+    this.onState(true);      // 듣고 있었다면 여기서 마이크를 놓는다
+    const me = this.live = { s };
+    if (MOBILE) this.watch = setTimeout(() => { if (this.live === me) this.speak(s, me, 0); }, 200); else this.speak(s, me, 0);   // 휴대폰은 마이크가 완전히 꺼질 틈을 준다
   }
-  stop() { this.queue = []; this.buf = ''; this.live = null; clearTimeout(this.guard); synth?.cancel(); this.onState(false); }
+  /** 한 문장을 읽는다. 소리가 시작되지 않으면 기본 목소리로 한 번 더 해 보고, 그래도 안 되면 알린다. */
+  speak(s, me, tries) {
+    const u = me.u = new SpeechSynthesisUtterance(s); let began = false, over = false;
+    // 휴대폰은 목소리를 직접 지정하면 소리가 안 나는 기기가 있어, 사용자가 고른 경우에만 지정한다
+    const v = tries ? null : MOBILE ? voices().find(x => x.name === S.cfg.voice) : pickVoice();
+    if (v) u.voice = v; u.lang = 'ko-KR'; u.pitch = S.cfg.pitch; u.rate = S.cfg.rate;
+    const next = () => { if (over) return; over = true; clearTimeout(this.guard); clearTimeout(this.watch); if (this.live !== me) return; this.live = null; this.next(); };
+    const fail = why => {
+      if (over || this.live !== me) return; over = true; clearTimeout(this.guard); clearTimeout(this.watch); synth.cancel();
+      if (!tries) { this.watch = setTimeout(() => { if (this.live === me) this.speak(s, me, 1); }, 300); return; }
+      this.queue = []; this.live = null; this.onFail?.(`${why}, 한국어 목소리 ${voices().length}개`); this.next();
+    };
+    u.onstart = () => { began = true; clearTimeout(this.watch); pulse(0.7); };
+    u.onboundary = () => { began = true; pulse(0.55 + Math.random() * 0.35); };
+    u.onend = next; u.onerror = e => { if (began || !MOBILE) next(); else fail(e.error || '오류'); };
+    // 일부 브라우저는 끝났다는 신호를 주지 않아 멈춘 것처럼 보인다 → 시간 제한으로 다음 문장 진행
+    this.guard = setTimeout(() => { if (over) return; synth.cancel(); next(); }, (MOBILE ? 9000 : 4000) + s.length * 350);
+    if (MOBILE) this.watch = setTimeout(() => { if (!began) fail('시작 안 됨'); }, 5000);
+    synth.resume(); synth.speak(u);
+  }
+  stop() { this.queue = []; this.buf = ''; this.live = null; clearTimeout(this.guard); clearTimeout(this.watch); if (synth && (synth.speaking || synth.pending)) synth.cancel(); this.onState(false); }
 }
 
 // ---------- 마이크 ----------
