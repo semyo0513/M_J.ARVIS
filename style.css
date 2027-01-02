@@ -73,3 +73,4 @@ body:not(.desktop) .local, .desktop .web, body:not(.linked) .only-code { display
 #input { scrollbar-width: none; }
 @media (max-width: 480px) { .badges { gap: 2px; } #brainBadge { flex: none; padding: 0 8px; } #deskBadge { font-size: 0; min-width: 34px; padding: 0 8px; } #deskBadge::before { margin: 0; } }
 .replay { display: block; margin-top: 10px; min-height: 44px; padding: 8px 18px; font: inherit; font-size: 15px; color: var(--text, #e8f6ff); background: rgb(96 190 235 / .18); border: 1px solid var(--a); border-radius: 8px; cursor: pointer; }
+#asrBar { width: 100%; accent-color: #60d4ff; }

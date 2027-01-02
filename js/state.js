@@ -14,7 +14,7 @@ export const newState = () => ({
   cfg: {
     brain: 'auto', geminiKey: '', geminiModel: CONFIG.GEMINI_MODEL, claudeKey: '', claudeModel: CONFIG.CLAUDE_MODEL, codeModel: 'sonnet',
     callMe: '선생님', persona: '차분하고 정중하며 재치가 있다.', region: '', speak: true, sounds: true, voice: '', pitch: 0.95, rate: 1.05,
-    wake: false, clap: false, follow: false, briefing: false, advice: true, perf: 'auto', pairCode: ''
+    localAsr: false, wake: false, clap: false, follow: false, briefing: false, advice: true, perf: 'auto', pairCode: ''
   },
   todos: [], memos: [], facts: [], alarms: [], chat: [],
   routines: [{ phrase: '수업 준비', steps: '오늘 할 일 알려줘\n50분 타이머' }],

@@ -3,6 +3,7 @@ import { S, CONFIG, init, save, load, useBackend, newState, uid } from './state.
 import { Desk } from './desk.js';
 import { ask, warm, pickBrain, claudeCode, listModels } from './ai.js';
 import { Speaker, Listener, sound, ack, ring, voices, pickVoice, clap, canListen, MOBILE, IOS, IN_APP, hush, askPhrase, wakeAudio, unlocked } from './voice.js';
+import * as asr from './asr.js';
 import { initHud, setHud, applyPerf, setMeter, setGauge, getLevel, intro, isEco } from './hud.js';
 import { tryLocal, uiTools, openTool, systemPrompt, weatherData, briefing, hhmm } from './skills.js';
 
@@ -103,12 +104,12 @@ const listener = new Listener({
     // 효과음 때문에 인식이 먹통이 되는 휴대폰이면 효과음을 스스로 끈다
     if (MOBILE && S.cfg.sounds && listener.dead && ++deaf >= 2) { deaf = 0; if (IOS && S.cfg.iosClip !== false) { S.cfg.iosClip = false; save(); add($('log'), 'note', '음성 인식이 잘 되도록 누를 때 나는 소리를 "네, ' + S.cfg.callMe + '"으로 바꿨습니다.'); } else { S.cfg.sounds = false; save(); add($('log'), 'note', '음성 인식이 잘 되도록 이 휴대폰의 효과음을 껐습니다. 설정에서 다시 켤 수 있습니다.'); const b = document.querySelector('[data-cfg="sounds"]'); if (b) b.checked = false; } }
     rest(); const chrome = !/Edg\//.test(navigator.userAgent);
-    const m = why === 'quiet' ? `마이크에서 소리가 들어오지 않습니다(${mic || '기본 마이크'}). 마이크 전원과 윈도우 설정의 입력 장치를 확인하세요.`
+    const m = why === 'quiet' ? `마이크에서 소리가 들어오지 않습니다(${mic || '기본 마이크'}). 마이크 ${MOBILE ? '권한과 연결된 이어폰을 확인하세요.' : '전원과 윈도우 설정의 입력 장치를 확인하세요.'}`
       : why === 'browser' ? `목소리는 들리지만 ${chrome ? '브라우저가' : '엣지가'} 글자로 바꾸지 못했습니다. ${chrome ? '다시 말씀해 주세요.' : DESKTOP ? '크롬을 설치한 뒤 자비스를 다시 켜 주세요.' : '크롬에서 열어 주세요.'}`
       : IN_APP ? '이 앱 안에서는 음성 인식이 막혀 있을 수 있습니다. 크롬(아이폰은 사파리)에서 열어 주세요.'
       : '들은 말이 없습니다. 다시 눌러 말씀하세요.';
     caption(m); if (why || MOBILE) add($('log'), 'err', m + (MOBILE ? ` 급하면 입력칸을 누르고 키보드의 마이크로 말씀하세요.\n진단: ${listener.trace()}` : ''));
-  }, error: t => { listenMode = 'off'; refresh(); toast(t, true); if (MOBILE) add($('log'), 'err', `${t}\n진단: ${listener.trace()}`); }
+  }, error: (t, code) => { listenMode = 'off'; if (code === 'asr-load') { S.cfg.localAsr = false; save(); if (S.cfg.wake && canListen()) setTimeout(rest, 500); } refresh(); if (code) caption(t); toast(t, true); if (MOBILE) add($('log'), 'err', `${t}\n진단: ${listener.trace()}`); }
 });
 setMeter(() => listener.level());
 const rest = () => S.cfg.wake ? listener.wake() : listener.off();
@@ -239,13 +240,31 @@ function openSettings(sec) {
   fillModels(); fillVoices(); for (const i of document.querySelectorAll('[data-cfg]')) i.type === 'checkbox' ? i.checked = S.cfg[i.dataset.cfg] : i.value = S.cfg[i.dataset.cfg];
   if (DESKTOP && desk.on) { $('control').value = desk.info.controlMode; $('autostart').checked = desk.info.autostart; $('overlayOn').checked = desk.info.overlay; showAccount(); }
   $('keyNote').textContent = DESKTOP ? 'API 키는 이 PC에 윈도우 계정으로 암호화해 저장합니다.' : 'API 키는 이 브라우저에만 저장되고 각 AI 회사로만 전송됩니다. 여러 사람이 쓰는 컴퓨터에서는 넣지 마세요.';
-  $('settings').showModal(); if (sec) $(sec).scrollIntoView();
+  showAsr(); $('settings').showModal(); if (sec) $(sec).scrollIntoView();
 }
 document.querySelector('.dbody').addEventListener('change', async e => {
   const i = e.target, k = i.dataset.cfg; if (!k) return; S.cfg[k] = i.type === 'checkbox' ? i.checked : typeof S.cfg[k] === 'number' ? +i.value : i.value.trim(); save();
-  if (k === 'wake') { if (S.cfg.wake && !canListen) { S.cfg.wake = i.checked = false; toast('이 브라우저는 음성 인식을 지원하지 않습니다. 크롬(아이폰은 사파리)을 쓰세요.', true); } rest(); }
+  if (k === 'wake') { if (S.cfg.wake && !canListen()) { S.cfg.wake = i.checked = false; toast('이 브라우저는 음성 인식을 지원하지 않습니다. 크롬(아이폰은 사파리)을 쓰세요.', true); } rest(); }
   if (k === 'clap') await startClap(); if (k === 'perf') applyPerf(); if (k === 'region') showWeather(); if (k === 'sounds' && S.cfg.sounds) S.cfg.iosClip = true; if (k === 'speak' && !S.cfg.speak) speaker.stop(); badges();
 });
+// 기기 안에서 음성 인식(베타): 켤 때 한 번 모델을 받고, 끄면 기본 방식으로 돌아간다
+let asrJob = null;
+async function showAsr() {
+  const ok = asr.supported(), have = ok && await asr.installed(); $('asrOn').checked = S.cfg.localAsr || !!asrJob; $('asrOn').disabled = !ok; $('asrDel').hidden = !have || !!asrJob; $('asrBar').hidden = !asrJob;
+  $('asrNote').textContent = !ok ? '이 브라우저에서는 쓸 수 없습니다.' : asrJob ? '모델을 받고 있습니다. 체크를 풀면 취소합니다.' : S.cfg.localAsr ? '켜져 있습니다. 목소리를 이 기기 안에서만 글자로 바꿉니다.' : have ? '모델이 이 기기에 있어 바로 켤 수 있습니다.' : `처음 켤 때 한국어 모델 ${asr.SIZE_MB}MB를 받습니다. 휴대폰은 와이파이를 권합니다.`;
+}
+$('asrOn').onchange = async () => {
+  if (!$('asrOn').checked) { asrJob?.abort(); S.cfg.localAsr = false; save(); rest(); showAsr(); return; }
+  const me = asrJob = new AbortController(); $('asrBar').value = 0; showAsr();
+  try { await asr.download(p => { $('asrBar').value = p; }, me.signal); if (me.signal.aborted) return; $('asrNote').textContent = '엔진을 준비하고 있습니다.'; await asr.ready(); if (me.signal.aborted) return; S.cfg.localAsr = true; save(); rest(); toast('이제 이 기기 안에서 음성을 알아듣습니다.'); }
+  catch (e) { if (!me.signal.aborted) toast(e instanceof TypeError ? '모델을 받지 못했습니다. 인터넷 연결을 확인하세요.' : e.message, true); }
+  finally { if (asrJob === me) asrJob = null; showAsr(); }
+};
+$('asrDel').onclick = async () => { if (!(await confirmBox('이 기기에 받아 둔 음성 인식 모델을 지울까요? 다시 켜면 새로 받습니다.'))) return; S.cfg.localAsr = false; save(); rest(); await asr.remove(); showAsr(); toast('모델을 지웠습니다.'); };
+async function prepareAsr() {
+  if (!S.cfg.localAsr) return; if (!asr.supported() || !await asr.installed()) { S.cfg.localAsr = false; save(); if (S.cfg.wake) rest(); toast('이 기기에 음성 인식 모델이 없어 기본 방식으로 듣습니다. 설정에서 다시 켤 수 있습니다.'); return; }
+  asr.ready().catch(() => {});      // 실패하면 들을 때 알리고 기본 방식으로 바꾼다
+}
 async function startClap() { try { await clap(S.cfg.clap, () => { if (listenMode !== 'command') talk(); }); } catch { S.cfg.clap = false; save(); toast('마이크를 쓸 수 없어 박수 감지를 껐습니다.', true); } }
 for (const b of document.querySelectorAll('[data-models]')) b.onclick = async () => {
   const g = b.dataset.models === 'gemini', key = document.querySelector(`[data-cfg=${g ? 'geminiKey' : 'claudeKey'}]`).value.trim(); if (!key) return toast('API 키를 먼저 넣으세요.', true); S.cfg[g ? 'geminiKey' : 'claudeKey'] = key; save(); b.disabled = true;
@@ -366,7 +385,7 @@ async function boot() {
   if (!S.chat.length) add($('log'), 'ai', `안녕하십니까, ${S.cfg.callMe}. 자비스입니다. "도움말"이라고 하시면 할 수 있는 일을 알려 드립니다.`);
   badges(); clock(); setInterval(clock, 1000); showWeather(); setInterval(() => { if (!document.hidden) showWeather(); }, 9e5);
   if (!DESKTOP && S.cfg.pairCode) desk.connect(CONFIG.PORT, S.cfg.pairCode, true).catch(() => {});
-  if (S.cfg.wake) rest(); if (S.cfg.clap) startClap(); if (DESKTOP) await startup();
+  await prepareAsr(); if (S.cfg.wake) rest(); if (S.cfg.clap) startClap(); if (DESKTOP) await startup();
   const d = new Date().toDateString(); if (S.cfg.briefing && S.lastBriefing !== d) { S.lastBriefing = d; save(); const t = await briefing(ctx); add($('log'), 'ai', t); keep('ai', t); caption(t); speaker.say(t); }
   if (!DESKTOP && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

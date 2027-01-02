@@ -1,0 +1,9 @@
+기기 안에서 음성 인식(베타)에 쓰는 구성 요소
+
+TinyASR (한국어 모델 ko.tzf.gz, tinyasr.wasm, tinyasr-relaxed.wasm)
+  https://github.com/dkaraush/tinyasr  커밋 82df8aaa266baacd80f54f80459028dd24e55b31
+  Apache License 2.0 (LICENSE-tinyasr.txt). 파일을 수정하지 않고 그대로 사용합니다.
+
+Silero VAD (silero_vad.onnx.gz, 위 저장소에 담긴 파일)
+  https://github.com/snakers4/silero-vad
+  MIT License (LICENSE-silero-vad.txt)

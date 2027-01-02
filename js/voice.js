@@ -1,6 +1,7 @@
 // 듣기(음성 인식)와 말하기(음성 합성), 효과음, 박수 감지
 import { S } from './state.js';
 import { pulse } from './hud.js';
+import { LocalRecognition, supported as localOk } from './asr.js';
 
 const UA = navigator.userAgent;
 export const MOBILE = /Android|iPhone|iPad|Mobile/i.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);   // 아이패드는 맥으로 표시된다
@@ -142,16 +143,16 @@ export class Speaker {
 // 휴대폰은 두 곳에서 마이크를 쓰면 인식이 끊기므로 브라우저에 맡긴다.
 const OWN_MIC = !MOBILE && +(UA.match(/Chrome\/(\d+)/)?.[1] || 0) >= 135;
 class Mic {
-  constructor(st) { this.st = st; this.track = st.getAudioTracks()[0]; this.name = this.track.label; this.c = new AudioContext(); this.a = this.c.createAnalyser(); this.d = new Float32Array(this.a.fftSize = 512); this.c.createMediaStreamSource(st).connect(this.a); this.c.resume(); this.peak = 0; this.t = setInterval(() => this.level(), 100); }
+  constructor(st) { this.st = st; this.track = st.getAudioTracks()[0]; this.name = this.track.label; this.c = new AudioContext(); this.a = this.c.createAnalyser(); this.d = new Float32Array(this.a.fftSize = 512); this.node = this.c.createMediaStreamSource(st); this.node.connect(this.a); this.c.resume(); this.peak = 0; this.t = setInterval(() => this.level(), 100); }
   level() { this.a.getFloatTimeDomainData(this.d); let s = 0; for (const x of this.d) s += x * x; s = Math.sqrt(s / this.d.length); this.peak = Math.max(this.peak, s); return Math.min(1, s * 7); }
   close() { clearInterval(this.t); this.st.getTracks().forEach(t => t.stop()); this.c.close(); }
 }
 
 // ---------- 듣기 ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-export const canListen = !!SR;
+export const canListen = () => !!SR || (S.cfg.localAsr && localOk());
 export const WAKE = /(?:헤이\s*|안녕\s*)?(?:자비스|쟈비스|자비쓰|재비스|jarvis)(?:야|님)?[\s,.!?]*/i;
-const ERR = { 'not-allowed': '마이크를 쓸 수 없습니다. 주소창 왼쪽의 자물쇠를 눌러 마이크를 허용하세요.', 'service-not-allowed': '이 브라우저에서 음성 인식이 막혀 있습니다. 크롬(아이폰은 사파리)에서 열어 주세요.', 'audio-capture': '마이크를 찾지 못했습니다. 연결 상태를 확인하세요.', network: '음성 인식 서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.' };
+const ERR = { 'not-allowed': '마이크를 쓸 수 없습니다. 주소창 왼쪽의 자물쇠를 눌러 마이크를 허용하세요.', 'service-not-allowed': '이 브라우저에서 음성 인식이 막혀 있습니다. 크롬(아이폰은 사파리)에서 열어 주세요.', 'audio-capture': '마이크를 찾지 못했습니다. 연결 상태를 확인하세요.', 'asr-load': '기기 안 음성 인식을 시작하지 못해 기본 방식으로 바꿨습니다. 다시 눌러 말씀하세요.', 'asr-mic': '마이크 소리를 받지 못했습니다. 다시 눌러 말씀하세요.', network: '음성 인식 서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.' };
 
 /** mode: 'off' | 'command'(한 번 듣기) | 'wake'(부르는 말 기다리기) */
 export class Listener {
@@ -165,12 +166,13 @@ export class Listener {
   /** 왜 못 들었는지: quiet(소리가 안 들어옴) | browser(소리는 났는데 글자로 못 바꿈) | '' */
   why() { const p = this.mic?.peak; return p !== undefined && p < 0.004 ? 'quiet' : this.blank && (p === undefined || p > 0.02) ? 'browser' : ''; }
   /** 실패했을 때 보여 줄 진행 기록. 말한 내용은 넣지 않는다. */
-  trace() { const b = UA.match(/(SamsungBrowser|CriOS|FxiOS|EdgA?|KAKAOTALK|NAVER|Chrome|Version)[\/ (]*[\d.]*/)?.[0] || '브라우저 모름', os = UA.match(/Android [\d.]+|OS \d+_\d+/)?.[0] || ''; return `${os} ${b} ${this.log.join(' ')}`.trim(); }
+  trace() { const b = UA.match(/(SamsungBrowser|CriOS|FxiOS|EdgA?|KAKAOTALK|NAVER|Chrome|Version)[\/ (]*[\d.]*/)?.[0] || '브라우저 모름', os = UA.match(/Android [\d.]+|OS \d+_\d+/)?.[0] || ''; return `${os} ${b} ${this.local ? '기기안 ' : ''}${this.log.join(' ')}`.trim(); }
   note(k) { this.log.push(k + ((Date.now() - this.t0) / 1000).toFixed(1)); if (this.log.length > 12) this.log.shift(); }
   miss() { this.h.empty(this.why(), this.mic?.name || ''); }
   /** 소리나 말이 들어온 흔적도, 오류도 없이 끝났는지 */
-  get dead() { return !this.log.some(x => /^(말|결과|오류)/.test(x)); }
+  get dead() { return !this.local && !this.log.some(x => /^(말|결과|오류)/.test(x)); }
   stopRec() { hearing = false; const r = this.rec; this.rec = null; if (!r) return; r.onend = r.onresult = r.onerror = null;
+    if (r.local) { r.abort(); if (MOBILE) { this.closeMic(); released = new Promise(ok => setTimeout(ok, 300)); } return; }      // 아이폰은 마이크를 놓아야 소리가 원래대로 난다
     if (!MOBILE) { r.abort(); return; }
     // 휴대폰은 강제로 끊으면 뒤이은 말하기나 듣기가 막힐 수 있어, 멈춘 뒤 닫힐 때까지 기다린다
     released = new Promise(ok => { const t = setTimeout(() => { r.abort(); this.note('강제닫힘'); ok(); }, 1500); r.addEventListener('end', () => { clearTimeout(t); this.note('닫힘'); ok(); }, { once: true }); });
@@ -178,13 +180,18 @@ export class Listener {
   }
   /** 자비스가 말하는 동안에는 자기 목소리를 듣지 않게 쉰다 */
   pause(p) { if (this.paused === p) return; this.paused = p; if (this.mode === 'off') return; if (p) this.stopRec(); else this.start(); }
-  want(m) { if (!SR) return this.h.error('이 브라우저는 음성 인식을 지원하지 않습니다. 크롬(아이폰은 사파리)에서 열거나 글로 입력하세요.'); this.mode = m; this.log = []; this.t0 = Date.now(); this.again = false; this.text = ''; this.blank = false; if (this.mic) this.mic.peak = 0; this.h.mode(m); this.stopRec(); if (!this.paused) this.start(); }
+  want(m) { if (!canListen()) return this.h.error('이 브라우저는 음성 인식을 지원하지 않습니다. 크롬(아이폰은 사파리)에서 열거나 글로 입력하세요.'); this.mode = m; this.log = []; this.t0 = Date.now(); this.again = false; this.text = ''; this.blank = false; if (this.mic) this.mic.peak = 0; this.h.mode(m); this.stopRec(); if (!this.paused) this.start(); }
   async start() {
     clearTimeout(this.t); this.ending = false; if (MOBILE) { hush(); hearing = true; }
     // 휴대폰의 '계속 듣기'는 결과가 오지 않거나 겹쳐 오는 일이 있어 한 번씩 듣는다
-    const r = this.rec = new SR(); r.lang = 'ko-KR'; r.continuous = !MOBILE; r.interimResults = true; const born = Date.now();
+    const local = this.local = S.cfg.localAsr && localOk(), r = this.rec = local ? new LocalRecognition() : new SR(); r.lang = 'ko-KR'; r.continuous = local ? this.mode === 'wake' : !MOBILE; r.interimResults = true; const born = Date.now();
     for (const [k, n] of [['start', '시작'], ['audiostart', '소리'], ['speechstart', '말'], ['nomatch', '불일치']]) r.addEventListener(k, () => this.note(n));
+    if (local) {      // 말하는 동안에는 기다리고, 잡음이었으면 조금 더 듣는다
+      const until = (k, ms) => r.addEventListener(k, () => { if (this.rec !== r || this.mode !== 'command' || this.ending) return; clearTimeout(this.t); this.t = setTimeout(() => this.finish(), ms); });
+      until('speechstart', 30000); until('nomatch', 6000); r.addEventListener('solving', () => { if (this.rec === r) this.h.interim('글자로 바꾸고 있습니다.'); });
+    }
     r.onresult = e => {
+      if (local && !e.results[0].isFinal) { this.h.interim(e.results[0][0].transcript); return; }
       if (!this.text) this.note('결과');
       // 엣지는 못 알아들으면 빈 글자를 결과로 보낸다. 들은 것으로 치지 않는다.
       if (![...e.results].some(x => x[0].transcript.trim())) { this.blank = true; return; }
@@ -194,9 +201,9 @@ export class Listener {
         s = s.slice(i).replace(WAKE, ''); if (!this.woke) { this.woke = true; this.h.woke(); }
       }
       this.text = s.trim(); this.h.interim(this.text); clearTimeout(this.t);
-      this.t = setTimeout(() => this.finish(), this.text ? (MOBILE && e.results[e.results.length - 1].isFinal ? 500 : 1200) : 3500);
+      this.t = setTimeout(() => this.finish(), local ? 50 : this.text ? (MOBILE && e.results[e.results.length - 1].isFinal ? 500 : 1200) : 3500);
     };
-    r.onerror = e => { this.note('오류:' + e.error); if (ERR[e.error]) { this.off(); this.h.error(ERR[e.error]); } };
+    r.onerror = e => { this.note('오류:' + e.error); if (ERR[e.error]) { this.off(); this.h.error(ERR[e.error], e.error); } };
     r.onend = () => {
       if (this.rec !== r) return; this.rec = null; hearing = false; this.note('끝'); if (this.text) return this.finish();
       if (this.mode === 'command' && !this.ending && !this.again && Date.now() - born < 1500) { this.again = true; this.t = setTimeout(() => { if (this.mode === 'command' && !this.rec && !this.paused) this.start(); }, 250); return; }   // 켜지자마자 꺼지면 한 번 더
@@ -209,23 +216,24 @@ export class Listener {
     r.onstart = () => { if (this.rec === r && this.mode === 'command' && !this.text) { clearTimeout(this.t); this.t = setTimeout(() => this.finish(), 12000); } };
     if (MOBILE) { await released; if (this.rec !== r) return; }
     if (this.mic?.track.readyState === 'ended') this.closeMic();   // 마이크를 뽑았다 꽂은 경우
-    if (OWN_MIC && !this.mic) {
+    if ((OWN_MIC || local) && !this.mic) {
       try {
-        const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const st = await navigator.mediaDevices.getUserMedia({ audio: local ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : true });
         if (this.rec !== r) { st.getTracks().forEach(t => t.stop()); return; }
         this.mic = new Mic(st);
       } catch (e) {
         if (this.rec !== r) return; const k = { NotAllowedError: 'not-allowed', NotFoundError: 'audio-capture' }[e.name];
-        if (k) { this.off(); this.h.error(ERR[k]); return; }
+        if (k || local) { this.off(); this.h.error(ERR[k || 'asr-mic']); return; }
       }
     }
     if (this.mode === 'command') this.t = setTimeout(() => this.finish(), 25000);
-    try { if (this.mic) r.start(this.mic.track); else r.start(); } catch (e) { this.off(); this.h.error('음성 인식을 시작하지 못했습니다: ' + e.message); }
+    try { if (local) r.start(this.mic); else if (this.mic) r.start(this.mic.track); else r.start(); } catch (e) { this.off(); this.h.error('음성 인식을 시작하지 못했습니다: ' + e.message); }
   }
-  finish() {
+  finish(late) {
+    if (this.local && this.ending && this.rec && !this.text && !late) return;      // 글자로 바꾸는 중에 한 번 더 눌러도 버리지 않는다
     clearTimeout(this.t);
     // 글자가 아직 없으면 바로 끊지 않고, 지금까지 들은 것을 글자로 바꿀 틈을 준다
-    if (!this.text && !this.woke && this.rec && !this.ending) { this.ending = true; try { this.rec.stop(); } catch { /* 시작 전이면 아래에서 끝난다 */ } this.t = setTimeout(() => this.finish(), 1500); return; }
+    if (!this.text && !this.woke && this.rec && !this.ending) { this.ending = true; try { this.rec.stop(); } catch { /* 시작 전이면 아래에서 끝난다 */ } this.t = setTimeout(() => this.finish(true), this.local ? 20000 : 1500); return; }
     const s = this.text, woke = this.woke; this.text = ''; this.woke = false; this.stopRec();
     if (s) return this.h.final(s);
     if (woke) return this.command();              // "자비스"만 부르면 다음 말을 기다린다

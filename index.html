@@ -129,7 +129,12 @@
       <label class="chk"><input type="checkbox" data-cfg="wake">"자비스"라고 부르면 듣기</label>
       <label class="chk"><input type="checkbox" data-cfg="follow">답한 뒤 이어서 듣기</label>
       <label class="chk"><input type="checkbox" data-cfg="clap">박수 두 번에 듣기</label>
-      <p class="dim">부르는 말을 기다리는 동안 마이크 소리가 브라우저의 음성 인식 서버(Microsoft 또는 Google)로 전송됩니다.</p>
+      <p class="dim">부르는 말을 기다리는 동안 마이크 소리가 브라우저의 음성 인식 서버로 전송됩니다. 아래 베타 기능을 켜면 전송하지 않습니다.</p>
+      <label class="chk"><input type="checkbox" id="asrOn">기기 안에서 음성 인식(베타)</label>
+      <progress id="asrBar" max="1" value="0" aria-label="모델 내려받기" hidden></progress>
+      <p class="dim" id="asrNote" aria-live="polite"></p>
+      <button type="button" id="asrDel" hidden>받은 모델 지우기</button>
+      <p class="dim">느린 PC에서는 말이 끝난 뒤 글자가 나오기까지 몇 초 걸릴 수 있습니다. <a href="asr/NOTICE.txt" target="_blank" rel="noopener">TinyASR</a>을 씁니다.</p>
     </section>
     <section><h3>화면</h3>
       <label>성능<select data-cfg="perf"><option value="auto">자동</option><option value="full">효과 모두 켜기</option><option value="eco">저사양 모드</option></select></label>
