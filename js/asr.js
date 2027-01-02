@@ -1,7 +1,7 @@
 // 기기 안에서 음성 인식(베타). 모델을 한 번 받아 두고, 마이크 소리를 밖으로 보내지 않고 글자로 바꾼다.
 // 브라우저의 음성 인식(SpeechRecognition)과 같은 모양으로 만들어 듣기 코드가 둘을 똑같이 다룬다.
 const STORE = 'tinyasr-ko-1';       // 모델을 바꾸면 이름을 올린다
-const BASE = location.hostname === 'localhost' && sessionStorage.getItem('t') ? 'https://semyo0513.github.io/M_J.ARVIS/asr/' : new URL('asr/', document.baseURI).href;   // 설치형은 설치 파일이 커지지 않도록 공개 주소에서 받는다
+const BASE = location.hostname === 'localhost' && (sessionStorage.getItem('t') || /[#&]t=/.test(location.hash)) ? 'https://semyo0513.github.io/M_J.ARVIS/asr/' : new URL('asr/', document.baseURI).href;   // 설치형은 설치 파일이 커지지 않도록 공개 주소에서 받는다
 const FILES = [['ko.tzf.gz', 37771646, '90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0'], ['silero_vad.onnx.gz', 1936861, '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13']];
 export const SIZE_MB = Math.round(FILES.reduce((a, f) => a + f[1], 0) / 1e6);
 const SET = { RATE: 16000, PRE: 0.5, SOON: 0.35, END: 0.8, MAX: 20, WAIT: 12 };      // 초: 말 앞 여유, 미리 풀어 보기, 말 끝, 가장 긴 말, 말이 없을 때 모아 두는 길이

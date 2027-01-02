@@ -2,7 +2,7 @@
 
 말로 부르고 말로 답을 듣는 한국어 AI 비서입니다. 설치 없이 쓰는 **웹 버전**과 내 PC까지 조작하는 **윈도우 설치형**이 있습니다.
 
-**[▶ 웹 버전 열기](https://semyo0513.github.io/M_J.ARVIS/)** · **[⬇ 윈도우 설치 파일 받기](https://semyo0513.github.io/M_J.ARVIS/download/ModuJarvis-Setup.exe)** · 현재 버전 3.2.0
+**[▶ 웹 버전 열기](https://semyo0513.github.io/M_J.ARVIS/)** · **[⬇ 윈도우 설치 파일 받기](https://semyo0513.github.io/M_J.ARVIS/download/ModuJarvis-Setup.exe)** · 현재 버전 3.2.1
 
 <img src="docs/desktop.png" width="720" alt="PC에서 연 모두의 자비스 웹 버전 화면">
 
@@ -87,6 +87,7 @@
 
 ## 📝 바뀐 점
 
+- **3.2.1** 설치형에서 베타 음성 인식 모델을 받지 못하던 문제를 고쳤습니다.
 - **3.2.0** 목소리를 밖으로 보내지 않는 '기기 안에서 음성 인식(베타)'을 넣었습니다.
 - **3.1.5** 아이폰에서도 구체를 누르면 원래 음성이 나옵니다.
 - **3.1.4** 아이폰에서 답을 소리로 읽지 못하던 문제를 고치고, 안드로이드 효과음을 되살렸습니다.

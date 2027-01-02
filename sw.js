@@ -1,5 +1,5 @@
 // 웹 버전 전용: 한 번 연 뒤에는 인터넷이 느려도 화면이 바로 뜨게 한다. 코드를 바꾸면 VERSION을 올린다.
-const VERSION = 'mj-3.2.0';
+const VERSION = 'mj-3.2.1';
 const SHELL = ['./', 'index.html', 'style.css', 'jarvis-icon.svg', 'manifest.webmanifest', ...['main', 'state', 'desk', 'ai', 'voice', 'hud', 'skills', 'asr', 'asr-worker', 'asr-tap'].map(n => `js/${n}.js`)];
 addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => skipWaiting())));
 addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('mj-') && k !== VERSION).map(k => caches.delete(k)))).then(() => clients.claim())));
